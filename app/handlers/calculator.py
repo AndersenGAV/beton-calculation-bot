@@ -96,12 +96,6 @@ def build_final_calculation_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(
-                    text="🚚 Изменить скидку доставки",
-                    callback_data=BACK_TO_DELIVERY_DISCOUNT_CALLBACK,
-                )
-            ],
-            [
-                InlineKeyboardButton(
                     text="🔄 Новый расчёт",
                     callback_data=NEW_CALCULATION_CALLBACK,
                 )
@@ -213,23 +207,23 @@ async def perform_recalculation(
     cost_per_m3 = round(total_cost / volume)
 
     text = (
-        f"✅ Расчёт готов\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"✅ Расчёт готов\n\n"
 
         f"🏭 Бетон\n"
         f"Марка: {concrete_short_label}\n"
         f"Сезон: {season_label}\n"
-        f"Цена: {concrete_price} → {concrete_price_with_discount} грн/м³ (−{concrete_discount}%)\n\n"
+        f"Объем: {volume:g} м³\n"
+        f"Расстояние: {distance_km} км\n\n"
 
-        f"📦 Объём: {volume:g} м³  ·  📍 {distance_km} км\n\n"
+        f"💸 Скидки: бетон −{concrete_discount}%, доставка −{delivery_discount}%\n\n"
 
         f"🚚 Доставка\n"
-        f"Цена: {delivery_price} → {delivery_price_with_discount} грн/м³ (−{delivery_discount}%)\n"
-        f"Машин: {truck_count}  ({truck_split_text})\n\n"
+        f"Машин: {truck_count}\n"
+        f"Разбивка: {truck_split_text}\n\n"
 
-        f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"💰 Итого: {format_total_money(total_cost)} грн\n"
-        f"💰 За 1 м³: {format_unit_money(cost_per_m3)} грн"
+        f"💰 Итого\n"
+        f"Общая стоимость: {format_total_money(total_cost)} грн\n"
+        f"Стоимость 1 м³: {format_unit_money(cost_per_m3)} грн"
     )
 
     await state.update_data(

@@ -1,38 +1,56 @@
-﻿from aiogram import Router
+from aiogram import Router
 from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 
-from app.keyboards.calculator import build_main_menu_keyboard
+from app.keyboards.calculator import build_concrete_keyboard
+from app.services.price_loader import load_concrete_prices
 
 router = Router()
 
-START_TEXT = (
-    "\u041f\u0440\u0438\u0432\u0435\u0442! "
-    "\u042d\u0442\u043e \u0431\u043e\u0442 \u0434\u043b\u044f "
-    "\u0440\u0430\u0441\u0447\u0435\u0442\u0430 \u0441\u0442\u043e\u0438\u043c\u043e\u0441\u0442\u0438 "
-    "\u0431\u0435\u0442\u043e\u043d\u0430.\n\n"
-    "\u041d\u0430\u0436\u043c\u0438 "
-    "\"\u041d\u043e\u0432\u044b\u0439 \u0440\u0430\u0441\u0447\u0435\u0442\"."
+WELCOME_TEXT = (
+    "Привет! Это бот для расчёта стоимости бетона.\n\n"
+    "Выбери марку бетона:"
 )
 
+RESET_TEXT = "🔄 Начинаем заново.\n\nВыбери марку бетона:"
+
 HELP_TEXT = (
-    "\u0414\u043e\u0441\u0442\u0443\u043f\u043d\u044b\u0435 \u043a\u043e\u043c\u0430\u043d\u0434\u044b:\n"
-    "/start - \u0437\u0430\u043f\u0443\u0441\u043a \u0431\u043e\u0442\u0430\n"
-    "/help - \u043f\u043e\u043c\u043e\u0449\u044c"
+    "Доступные команды:\n"
+    "/start - новый расчёт (сброс)\n"
+    "/help - помощь"
 )
+
+MSG_PRICE_LOAD_FAILED = "Не удалось загрузить прайс. Проверь файл prices/prices.xlsx."
+MSG_EMPTY_CONCRETE = "Список марок пуст. Проверь Excel-файл с ценами."
 
 
 @router.message(CommandStart())
-async def cmd_start(message: Message) -> None:
+async def cmd_start(message: Message, state: FSMContext) -> None:
+    """Handle /start — always clears state and shows concrete selection."""
+    data = await state.get_data()
+    had_previous = bool(data)
+
+    await state.clear()
+
+    try:
+        items = load_concrete_prices()
+    except Exception:
+        await message.answer(MSG_PRICE_LOAD_FAILED)
+        return
+
+    if not items:
+        await message.answer(MSG_EMPTY_CONCRETE)
+        return
+
+    text = RESET_TEXT if had_previous else WELCOME_TEXT
+
     await message.answer(
-        START_TEXT,
-        reply_markup=build_main_menu_keyboard(),
+        text,
+        reply_markup=build_concrete_keyboard(items),
     )
 
 
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
-    await message.answer(
-        HELP_TEXT,
-        reply_markup=build_main_menu_keyboard(),
-    )
+    await message.answer(HELP_TEXT)
