@@ -40,7 +40,7 @@ MSG_ENTER_DISTANCE = "Введи расстояние в км."
 MSG_BAD_DISTANCE = "Введите расстояние целым числом в км. Например: 25"
 MSG_EMPTY_DISTANCE = "Список расстояний пуст. Проверь Excel-файл с ценами."
 MSG_DISTANCE_LOAD_FAILED = "Не удалось загрузить прайс доставки. Проверь файл prices/prices.xlsx."
-MSG_OUT_OF_RANGE = "Расстояние вне диапазона прайса."
+MSG_OUT_OF_RANGE = "Максимальное расстояние — 80 км. Введи другое значение."
 
 MSG_ENTER_DELIVERY_DISCOUNT = "Введи скидку на доставку в %."
 MSG_BAD_DELIVERY_DISCOUNT = "Введите скидку на доставку целым числом от 0 до 100."
