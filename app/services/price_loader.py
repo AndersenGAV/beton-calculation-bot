@@ -29,6 +29,13 @@ def load_delivery_prices() -> list[DeliveryPrice]:
     return list(_delivery_prices_cache)
 
 
+def reload_prices() -> None:
+    """Force reload prices from disk (useful after file update)."""
+    global _concrete_prices_cache, _delivery_prices_cache
+    _concrete_prices_cache = None
+    _delivery_prices_cache = None
+
+
 def _load_prices() -> tuple[list[ConcretePrice], list[DeliveryPrice]]:
     if not PRICES_XLSX_PATH.exists():
         raise FileNotFoundError(f'Excel price file not found: {PRICES_XLSX_PATH}')
@@ -52,19 +59,22 @@ def _get_sheet(workbook, sheet_name: str):
 def _read_concrete_prices(sheet) -> list[ConcretePrice]:
     headers = _header_map(sheet)
     marka_col = _required_column(headers, "MARKA", "CONCRETE")
-    price_col = _required_column(headers, "PRICE", "CONCRETE")
+    price_winter_col = _required_column(headers, "PRICE_WINTER", "CONCRETE")
+    price_m5_col = _required_column(headers, "PRICE_M5", "CONCRETE")
+    price_m10_col = _required_column(headers, "PRICE_M10_M15", "CONCRETE")
 
     result: list[ConcretePrice] = []
     for row in sheet.iter_rows(min_row=2, values_only=True):
         if _row_is_empty(row):
             continue
         marka = row[marka_col]
-        price = row[price_col]
         result.append(
             ConcretePrice(
                 full_label=str(marka).strip(),
                 short_label=format_concrete_short_label(str(marka).strip()),
-                price_uah_per_m3=int(price),
+                price_winter=int(row[price_winter_col]),
+                price_m5=int(row[price_m5_col]),
+                price_m10_m15=int(row[price_m10_col]),
             )
         )
     return result

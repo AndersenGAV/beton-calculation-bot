@@ -28,7 +28,7 @@ def normalize_money(value) -> str:
 
     text = str(value)
     text = text.replace(" ", "")
-    text = text.replace(" ", "")
+    text = text.replace(" ", "")
     text = text.replace(",", ".")
 
     if text == "":
@@ -76,6 +76,7 @@ def save_to_google_sheets(data: dict):
             data.get("username"),
             data.get("phone"),
             data.get("concrete_mark"),
+            data.get("season", ""),
             data.get("amount"),
             data.get("concrete_discount"),
             data.get("distance"),
@@ -110,8 +111,8 @@ def update_margin_in_google_sheets(data: dict):
 
             for row_index, row in enumerate(rows[1:51], start=2):
                 row_user_id = row[2] if len(row) > 2 else ""
-                row_total_cost = row[10] if len(row) > 10 else ""
-                row_price_per_m3 = row[11] if len(row) > 11 else ""
+                row_total_cost = row[11] if len(row) > 11 else ""
+                row_price_per_m3 = row[12] if len(row) > 12 else ""
 
                 is_same_user = str(row_user_id) == target_user_id
                 is_same_total = normalize_money(row_total_cost) == target_total_cost
@@ -119,7 +120,7 @@ def update_margin_in_google_sheets(data: dict):
 
                 if is_same_user and is_same_total and is_same_price:
                     sheet.update(
-                        f"M{row_index}:O{row_index}",
+                        f"N{row_index}:P{row_index}",
                         [[client_price, client_total, margin_total]],
                     )
                     return

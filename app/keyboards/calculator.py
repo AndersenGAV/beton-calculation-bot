@@ -1,9 +1,9 @@
 ﻿from aiogram.types import InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from app.domain.models import ConcretePrice
+from app.domain.models import ConcretePrice, SEASON_LABELS
 
-NEW_CALCULATION_BUTTON_TEXT = "\u041d\u043e\u0432\u044b\u0439 \u0440\u0430\u0441\u0447\u0435\u0442"
+NEW_CALCULATION_BUTTON_TEXT = "Новый расчет"
 
 
 def build_main_menu_keyboard() -> ReplyKeyboardMarkup:
@@ -24,6 +24,17 @@ def build_concrete_keyboard(items: list[ConcretePrice]) -> InlineKeyboardMarkup:
     if items:
         builder.adjust(1)
 
+    return builder.as_markup()
+
+
+def build_season_keyboard() -> InlineKeyboardMarkup:
+    """Build inline keyboard for season selection."""
+    builder = InlineKeyboardBuilder()
+
+    for season_key, label in SEASON_LABELS.items():
+        builder.button(text=label, callback_data=f"season:{season_key}")
+
+    builder.adjust(1)
     return builder.as_markup()
 
 

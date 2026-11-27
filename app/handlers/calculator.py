@@ -6,9 +6,11 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from app.domain.models import SEASON_LABELS
 from app.keyboards.calculator import (
     build_back_keyboard,
     build_concrete_keyboard,
+    build_season_keyboard,
 )
 from app.services.google_sheets import (
     save_to_google_sheets,
@@ -26,6 +28,7 @@ MSG_PRICE_LOAD_FAILED = "Не удалось загрузить прайс. Пр
 MSG_EMPTY_CONCRETE = "Список марок пуст. Проверь Excel-файл с ценами."
 MSG_SELECT_MARK = "Выбери марку бетона:"
 MSG_UNABLE_DETERMINE_MARK = "Не удалось определить выбранную марку."
+MSG_SELECT_SEASON = "Выбери сезон:"
 
 MSG_ENTER_VOLUME = "Введи объем в м³."
 MSG_BAD_VOLUME = "Введите корректный объем в м³. Например: 5 или 7.5"
@@ -185,6 +188,8 @@ async def handle_new_calculation_callback(callback: CallbackQuery, state: FSMCon
     await send_calculation_start_callback(callback, state)
 
 
+# ─── Step 1: Select concrete mark ───────────────────────────────────
+
 @router.callback_query(F.data.startswith("concrete:"))
 async def handle_concrete_selection(callback: CallbackQuery, state: FSMContext) -> None:
     try:
@@ -201,17 +206,18 @@ async def handle_concrete_selection(callback: CallbackQuery, state: FSMContext) 
         concrete_index=index,
         concrete_full_label=item.full_label,
         concrete_short_label=item.short_label,
-        concrete_price_uah_per_m3=item.price_uah_per_m3,
+        concrete_price_winter=item.price_winter,
+        concrete_price_m5=item.price_m5,
+        concrete_price_m10_m15=item.price_m10_m15,
     )
-    await state.set_state(ConcreteCalculationStates.waiting_for_volume)
+    await state.set_state(ConcreteCalculationStates.waiting_for_season)
     await callback.answer()
 
     if callback.message:
         await callback.message.answer(
-            f"Выбрана марка: {item.short_label}\n"
-            f"Цена за 1 м³: {item.price_uah_per_m3} грн/м³\n\n"
-            f"{MSG_ENTER_VOLUME}",
-            reply_markup=build_back_keyboard("concrete"),
+            f"Выбрана марка: {item.short_label}\n\n"
+            f"{MSG_SELECT_SEASON}",
+            reply_markup=build_season_keyboard(),
         )
 
 
@@ -238,6 +244,65 @@ async def handle_back_concrete(callback: CallbackQuery, state: FSMContext) -> No
             reply_markup=build_concrete_keyboard(items),
         )
 
+
+# ─── Step 2: Select season ──────────────────────────────────────────
+
+@router.callback_query(F.data.startswith("season:"))
+async def handle_season_selection(callback: CallbackQuery, state: FSMContext) -> None:
+    season_key = (callback.data or "").split(":", 1)[1]
+
+    if season_key not in SEASON_LABELS:
+        await callback.answer()
+        return
+
+    data = await state.get_data()
+    short_label = data.get("concrete_short_label", "")
+
+    # Determine price for chosen season
+    prices_by_season = {
+        "winter": data.get("concrete_price_winter", 0),
+        "m5": data.get("concrete_price_m5", 0),
+        "m10_m15": data.get("concrete_price_m10_m15", 0),
+    }
+    price = prices_by_season.get(season_key, 0)
+    season_label = SEASON_LABELS[season_key]
+
+    await state.update_data(
+        season_key=season_key,
+        season_label=season_label,
+        concrete_price_uah_per_m3=price,
+    )
+    await state.set_state(ConcreteCalculationStates.waiting_for_volume)
+    await callback.answer()
+
+    if callback.message:
+        await callback.message.answer(
+            f"Выбрана марка: {short_label}\n"
+            f"Сезон: {season_label}\n"
+            f"Цена за 1 м³: {price} грн/м³\n\n"
+            f"{MSG_ENTER_VOLUME}",
+            reply_markup=build_back_keyboard("season"),
+        )
+
+
+@router.callback_query(F.data == "back:season")
+async def handle_back_season(callback: CallbackQuery, state: FSMContext) -> None:
+    await callback.answer()
+
+    data = await state.get_data()
+    short_label = data.get("concrete_short_label", "")
+
+    await state.set_state(ConcreteCalculationStates.waiting_for_season)
+
+    if callback.message:
+        await callback.message.answer(
+            f"Выбрана марка: {short_label}\n\n"
+            f"{MSG_SELECT_SEASON}",
+            reply_markup=build_season_keyboard(),
+        )
+
+
+# ─── Step 3: Enter volume ───────────────────────────────────────────
 
 @router.message(ConcreteCalculationStates.waiting_for_volume)
 async def handle_volume_input(message: Message, state: FSMContext) -> None:
@@ -269,17 +334,21 @@ async def handle_back_volume(callback: CallbackQuery, state: FSMContext) -> None
     data = await state.get_data()
     concrete_short_label = data.get("concrete_short_label")
     concrete_price = data.get("concrete_price_uah_per_m3")
+    season_label = data.get("season_label", "")
 
     await state.set_state(ConcreteCalculationStates.waiting_for_volume)
 
     if callback.message:
         await callback.message.answer(
             f"Выбрана марка: {concrete_short_label}\n"
+            f"Сезон: {season_label}\n"
             f"Цена за 1 м³: {concrete_price} грн/м³\n\n"
             f"{MSG_ENTER_VOLUME}",
-            reply_markup=build_back_keyboard("concrete"),
+            reply_markup=build_back_keyboard("season"),
         )
 
+
+# ─── Step 4: Concrete discount ──────────────────────────────────────
 
 @router.message(ConcreteCalculationStates.waiting_for_concrete_discount)
 async def handle_concrete_discount_input(message: Message, state: FSMContext) -> None:
@@ -328,6 +397,8 @@ async def handle_back_concrete_discount(callback: CallbackQuery, state: FSMConte
             reply_markup=build_back_keyboard("volume"),
         )
 
+
+# ─── Step 5: Distance ───────────────────────────────────────────────
 
 @router.message(ConcreteCalculationStates.waiting_for_distance)
 async def handle_distance_input(message: Message, state: FSMContext) -> None:
@@ -409,6 +480,8 @@ async def handle_back_distance(callback: CallbackQuery, state: FSMContext) -> No
         )
 
 
+# ─── Step 6: Delivery discount + final calculation ──────────────────
+
 @router.message(ConcreteCalculationStates.waiting_for_delivery_discount)
 async def handle_delivery_discount_input(message: Message, state: FSMContext) -> None:
     raw_value = (message.text or "").strip()
@@ -433,6 +506,7 @@ async def handle_delivery_discount_input(message: Message, state: FSMContext) ->
     concrete_price_with_discount = float(data["concrete_price_with_discount_uah_per_m3"])
     concrete_discount_percent = int(data["concrete_discount_percent"])
     distance_km = int(data["distance_km"])
+    season_label = data.get("season_label", "")
 
     truck_count = 1 if volume <= 11 else ceil(volume / 11)
 
@@ -468,6 +542,7 @@ async def handle_delivery_discount_input(message: Message, state: FSMContext) ->
 
         f"🏭 Бетон\n"
         f"Марка: {concrete_short_label}\n"
+        f"Сезон: {season_label}\n"
         f"Объем: {volume:g} м³\n"
         f"Расстояние: {distance_km} км\n\n"
 
@@ -509,6 +584,7 @@ async def handle_delivery_discount_input(message: Message, state: FSMContext) ->
                 "username": message.from_user.username,
                 "phone": data.get("phone"),
                 "concrete_mark": data.get("concrete_short_label"),
+                "season": data.get("season_label"),
                 "amount": data.get("volume_m3"),
                 "concrete_discount": data.get("concrete_discount_percent"),
                 "distance": data.get("distance_km"),
@@ -519,6 +595,8 @@ async def handle_delivery_discount_input(message: Message, state: FSMContext) ->
         )
     )
 
+
+# ─── Margin ──────────────────────────────────────────────────────────
 
 @router.callback_query(F.data == ADD_MARGIN_CALLBACK)
 async def handle_add_margin(callback: CallbackQuery, state: FSMContext) -> None:
