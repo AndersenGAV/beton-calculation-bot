@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 from math import ceil
 
 from aiogram import F, Router
@@ -57,6 +57,8 @@ NEW_CALCULATION_CALLBACK = "margin:new"
 BACK_TO_CALCULATION_CALLBACK = "margin:back_to_calculation"
 BACK_TO_DELIVERY_DISCOUNT_CALLBACK = "margin:back_to_delivery_discount"
 CLIENT_MESSAGE_CALLBACK = "margin:client_message"
+CHANGE_MARK_CALLBACK = "quick:mark"
+CHANGE_VOLUME_CALLBACK = "quick:volume"
 
 
 class MarginCalculationStates(StatesGroup):
@@ -82,7 +84,19 @@ def build_final_calculation_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(
-                    text="◀️ Изменить скидку доставки",
+                    text="🏭 Изменить марку",
+                    callback_data=CHANGE_MARK_CALLBACK,
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="📦 Изменить объём",
+                    callback_data=CHANGE_VOLUME_CALLBACK,
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🚚 Изменить скидку доставки",
                     callback_data=BACK_TO_DELIVERY_DISCOUNT_CALLBACK,
                 )
             ],
@@ -139,6 +153,124 @@ def build_after_client_message_keyboard() -> InlineKeyboardMarkup:
         ]
     )
 
+
+# ─── Shared recalculation logic ───────────────────────────────────────
+
+async def perform_recalculation(
+    target: Message,
+    state: FSMContext,
+    user_id: int,
+    username: str | None,
+) -> None:
+    """Recalculate using all params from state and send result.
+
+    Used both by the normal flow (delivery discount step) and by
+    quick-change buttons (mark / volume change).
+    """
+    data = await state.get_data()
+
+    volume = float(data["volume_m3"])
+    concrete_short_label = data["concrete_short_label"]
+    concrete_price = int(data["concrete_price_uah_per_m3"])
+    concrete_discount = int(data["concrete_discount_percent"])
+    distance_km = int(data["distance_km"])
+    delivery_price = int(data["delivery_price_uah_per_m3"])
+    delivery_discount = int(data["delivery_discount_percent"])
+    season_label = data.get("season_label", "")
+
+    # Recalculate derived prices
+    concrete_price_with_discount = int(round(concrete_price * (100 - concrete_discount) / 100))
+    delivery_price_with_discount = int(round(delivery_price * (100 - delivery_discount) / 100))
+
+    # Truck splitting
+    truck_count = 1 if volume <= 11 else ceil(volume / 11)
+
+    volume_rounded = round(volume, 1)
+    whole_volume = int(volume_rounded)
+    decimal_part = round(volume_rounded - whole_volume, 1)
+
+    if truck_count == 1:
+        truck_parts = [volume_rounded]
+    else:
+        base = whole_volume // truck_count
+        remainder = whole_volume % truck_count
+
+        truck_parts = [
+            base + 1 if index < remainder else base
+            for index in range(truck_count)
+        ]
+
+        if decimal_part > 0:
+            truck_parts[-1] = round(truck_parts[-1] + decimal_part, 1)
+
+    truck_parts.sort(reverse=True)
+    truck_split_text = " + ".join(f"{part:g}" for part in truck_parts)
+
+    delivery_billable_volume_m3 = sum(part if part >= 7 else 7 for part in truck_parts)
+    concrete_total = volume * concrete_price_with_discount
+    delivery_total = delivery_billable_volume_m3 * delivery_price_with_discount
+    total_cost = concrete_total + delivery_total
+    cost_per_m3 = round(total_cost / volume)
+
+    text = (
+        f"✅ Расчёт готов\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n\n"
+
+        f"🏭 Бетон\n"
+        f"Марка: {concrete_short_label}\n"
+        f"Сезон: {season_label}\n"
+        f"Цена: {concrete_price} → {concrete_price_with_discount} грн/м³ (−{concrete_discount}%)\n\n"
+
+        f"📦 Объём: {volume:g} м³  ·  📍 {distance_km} км\n\n"
+
+        f"🚚 Доставка\n"
+        f"Цена: {delivery_price} → {delivery_price_with_discount} грн/м³ (−{delivery_discount}%)\n"
+        f"Машин: {truck_count}  ({truck_split_text})\n\n"
+
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"💰 Итого: {format_total_money(total_cost)} грн\n"
+        f"💰 За 1 м³: {format_unit_money(cost_per_m3)} грн"
+    )
+
+    await state.update_data(
+        concrete_price_with_discount_uah_per_m3=concrete_price_with_discount,
+        delivery_price_with_discount_uah_per_m3=delivery_price_with_discount,
+        delivery_billable_volume_m3=delivery_billable_volume_m3,
+        truck_count=truck_count,
+        truck_split_text=truck_split_text,
+        total_cost_uah=total_cost,
+        cost_per_m3_uah=cost_per_m3,
+        last_calculation_text=text,
+        quick_recalc=None,  # Clear quick-change flag
+    )
+    await state.set_state(None)
+
+    await target.answer(
+        text=text,
+        reply_markup=build_final_calculation_keyboard(),
+    )
+
+    asyncio.create_task(
+        asyncio.to_thread(
+            save_to_google_sheets,
+            {
+                "user_id": user_id,
+                "username": username,
+                "phone": data.get("phone"),
+                "concrete_mark": concrete_short_label,
+                "season": season_label,
+                "amount": volume,
+                "concrete_discount": concrete_discount,
+                "distance": distance_km,
+                "distance_discount": delivery_discount,
+                "total_cost": total_cost,
+                "price_per_m3": cost_per_m3,
+            },
+        )
+    )
+
+
+# ─── Start / new calculation ──────────────────────────────────────────
 
 async def send_calculation_start_message(message: Message) -> None:
     try:
@@ -224,7 +356,14 @@ async def handle_concrete_selection(callback: CallbackQuery, state: FSMContext) 
 @router.callback_query(F.data == "back:concrete")
 async def handle_back_concrete(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
-    await state.clear()
+
+    data = await state.get_data()
+    quick_recalc = data.get("quick_recalc")
+
+    # In quick-change mode, keep state data (volume, discounts, distance)
+    # In normal mode, clear everything
+    if not quick_recalc:
+        await state.clear()
 
     try:
         items = load_concrete_prices()
@@ -272,8 +411,20 @@ async def handle_season_selection(callback: CallbackQuery, state: FSMContext) ->
         season_label=season_label,
         concrete_price_uah_per_m3=price,
     )
-    await state.set_state(ConcreteCalculationStates.waiting_for_volume)
     await callback.answer()
+
+    # Quick-change mark: auto-recalculate with stored params
+    if data.get("quick_recalc") == "mark" and callback.message:
+        await perform_recalculation(
+            callback.message,
+            state,
+            user_id=callback.from_user.id,
+            username=callback.from_user.username,
+        )
+        return
+
+    # Normal flow: proceed to volume input
+    await state.set_state(ConcreteCalculationStates.waiting_for_volume)
 
     if callback.message:
         await callback.message.answer(
@@ -319,6 +470,20 @@ async def handle_volume_input(message: Message, state: FSMContext) -> None:
         return
 
     await state.update_data(volume_m3=volume)
+
+    data = await state.get_data()
+
+    # Quick-change volume: auto-recalculate with stored params
+    if data.get("quick_recalc") == "volume":
+        await perform_recalculation(
+            message,
+            state,
+            user_id=message.from_user.id,
+            username=message.from_user.username,
+        )
+        return
+
+    # Normal flow: proceed to concrete discount
     await state.set_state(ConcreteCalculationStates.waiting_for_concrete_discount)
 
     await message.answer(
@@ -496,104 +661,70 @@ async def handle_delivery_discount_input(message: Message, state: FSMContext) ->
         await message.answer(MSG_BAD_DELIVERY_DISCOUNT)
         return
 
+    await state.update_data(delivery_discount_percent=discount)
+
+    await perform_recalculation(
+        message,
+        state,
+        user_id=message.from_user.id,
+        username=message.from_user.username,
+    )
+
+
+# ─── Quick-change: mark ──────────────────────────────────────────────
+
+@router.callback_query(F.data == CHANGE_MARK_CALLBACK)
+async def handle_change_mark(callback: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
 
-    delivery_price = int(data["delivery_price_uah_per_m3"])
-    delivery_price_with_discount = int(round(delivery_price * (100 - discount) / 100))
+    if not data.get("last_calculation_text"):
+        await callback.answer(MSG_NO_ACTIVE_CALCULATION, show_alert=True)
+        return
 
-    volume = float(data["volume_m3"])
-    concrete_short_label = data["concrete_short_label"]
-    concrete_price_with_discount = float(data["concrete_price_with_discount_uah_per_m3"])
-    concrete_discount_percent = int(data["concrete_discount_percent"])
-    distance_km = int(data["distance_km"])
-    season_label = data.get("season_label", "")
+    await state.update_data(quick_recalc="mark")
+    await callback.answer()
 
-    truck_count = 1 if volume <= 11 else ceil(volume / 11)
+    try:
+        items = load_concrete_prices()
+    except Exception:
+        if callback.message:
+            await callback.message.answer(MSG_PRICE_LOAD_FAILED)
+        return
 
-    volume_rounded = round(volume, 1)
-    whole_volume = int(volume_rounded)
-    decimal_part = round(volume_rounded - whole_volume, 1)
+    if not items:
+        if callback.message:
+            await callback.message.answer(MSG_EMPTY_CONCRETE)
+        return
 
-    if truck_count == 1:
-        truck_parts = [volume_rounded]
-    else:
-        base = whole_volume // truck_count
-        remainder = whole_volume % truck_count
-
-        truck_parts = [
-            base + 1 if index < remainder else base
-            for index in range(truck_count)
-        ]
-
-        if decimal_part > 0:
-            truck_parts[-1] = round(truck_parts[-1] + decimal_part, 1)
-
-    truck_parts.sort(reverse=True)
-    truck_split_text = " + ".join(f"{part:g}" for part in truck_parts)
-
-    delivery_billable_volume_m3 = sum(part if part >= 7 else 7 for part in truck_parts)
-    concrete_total = volume * concrete_price_with_discount
-    delivery_total = delivery_billable_volume_m3 * delivery_price_with_discount
-    total_cost = concrete_total + delivery_total
-    cost_per_m3 = round(total_cost / volume)
-
-    text = (
-        f"✅ Расчёт готов\n\n"
-
-        f"🏭 Бетон\n"
-        f"Марка: {concrete_short_label}\n"
-        f"Сезон: {season_label}\n"
-        f"Объем: {volume:g} м³\n"
-        f"Расстояние: {distance_km} км\n\n"
-
-        f"💸 Скидки: бетон -{concrete_discount_percent}%, доставка -{discount}%\n\n"
-
-        f"🚚 Доставка\n"
-        f"Машин: {truck_count}\n"
-        f"Разбивка: {truck_split_text}\n\n"
-
-        f"💰 Итого\n"
-        f"Общая стоимость: {format_total_money(total_cost)} грн\n"
-        f"Стоимость 1 м³: {format_unit_money(cost_per_m3)} грн"
-    )
-
-    await state.update_data(
-        delivery_discount_percent=discount,
-        delivery_price_with_discount_uah_per_m3=delivery_price_with_discount,
-        delivery_billable_volume_m3=delivery_billable_volume_m3,
-        truck_count=truck_count,
-        truck_split_text=truck_split_text,
-        total_cost_uah=total_cost,
-        cost_per_m3_uah=cost_per_m3,
-        last_calculation_text=text,
-    )
-
-    data = await state.get_data()
-    await state.set_state(None)
-
-    await message.answer(
-        text=text,
-        reply_markup=build_final_calculation_keyboard(),
-    )
-
-    asyncio.create_task(
-        asyncio.to_thread(
-            save_to_google_sheets,
-            {
-                "user_id": message.from_user.id,
-                "username": message.from_user.username,
-                "phone": data.get("phone"),
-                "concrete_mark": data.get("concrete_short_label"),
-                "season": data.get("season_label"),
-                "amount": data.get("volume_m3"),
-                "concrete_discount": data.get("concrete_discount_percent"),
-                "distance": data.get("distance_km"),
-                "distance_discount": data.get("delivery_discount_percent"),
-                "total_cost": total_cost,
-                "price_per_m3": cost_per_m3,
-            },
+    if callback.message:
+        await callback.message.answer(
+            f"🔄 Смена марки\n"
+            f"Остальные параметры сохранены.\n\n"
+            f"{MSG_SELECT_MARK}",
+            reply_markup=build_concrete_keyboard(items),
         )
-    )
+
+
+# ─── Quick-change: volume ────────────────────────────────────────────
+
+@router.callback_query(F.data == CHANGE_VOLUME_CALLBACK)
+async def handle_change_volume(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+
+    if not data.get("last_calculation_text"):
+        await callback.answer(MSG_NO_ACTIVE_CALCULATION, show_alert=True)
+        return
+
+    await state.update_data(quick_recalc="volume")
+    await state.set_state(ConcreteCalculationStates.waiting_for_volume)
+    await callback.answer()
+
+    if callback.message:
+        await callback.message.answer(
+            f"🔄 Смена объёма\n"
+            f"Остальные параметры сохранены.\n\n"
+            f"{MSG_ENTER_VOLUME}",
+        )
 
 
 # ─── Margin ──────────────────────────────────────────────────────────
