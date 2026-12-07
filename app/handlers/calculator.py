@@ -85,11 +85,11 @@ def build_final_calculation_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(
-                    text="🏭 Изм. Марку",
+                    text="🏭 Изм. марку",
                     callback_data=CHANGE_MARK_CALLBACK,
                 ),
                 InlineKeyboardButton(
-                    text="📦 Изм. Объём",
+                    text="📦 Изм. объём",
                     callback_data=CHANGE_VOLUME_CALLBACK,
                 ),
             ],
@@ -210,8 +210,8 @@ async def perform_recalculation(
         f"———————————\n"
         f"🏭 <b>{display_label}</b> · {season_label}\n"
         f"📦 <b>{volume:g}</b> м³ · 📍 <b>{distance_km}</b> км\n"
-        f"💸 Скидки: бетон <b>−{concrete_discount}%</b>,"
-        f" доставка <b>−{delivery_discount}%</b>\n"
+        f"💸 бетон: <b>−{concrete_discount}%</b>\n"
+        f"💸 доставка: <b>−{delivery_discount}%</b>\n"
         f"———————————\n"
         f"🚚 Машин: <b>{truck_count}</b> ({truck_split_text})\n"
         f"———————————\n"
@@ -764,8 +764,8 @@ async def handle_client_price_input(message: Message, state: FSMContext) -> None
 
     client_message_text = (
         f"Бетон {concrete_short_label} {volume:g} м³ по "
-        f"{format_unit_money(client_price_per_m3)} грн/м³ з доставкою\n"
-        f"Загальна сума: {format_total_money(client_total)} грн"
+        f"{format_unit_money(client_price_per_m3)} грн/м³\n"
+        f"Загальна сума з  доставкою: {format_total_money(client_total)} грн"
     )
 
     text = (
@@ -776,7 +776,7 @@ async def handle_client_price_input(message: Message, state: FSMContext) -> None
         f"Итого: <b>{format_total_money(client_total)} грн</b>\n"
         f"———————————\n"
         f"💼 Маржа с 1 м³: <b>{format_unit_money(margin_per_m3)} грн</b>\n"
-        f"📊 Маржа общая: <b>{format_total_money(margin_total)} грн ✅</b>"
+        f"💼 Маржа общая: <b>{format_total_money(margin_total)} грн ✅</b>"
     )
 
     await state.update_data(
