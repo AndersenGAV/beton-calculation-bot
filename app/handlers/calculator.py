@@ -12,6 +12,7 @@ from app.keyboards.calculator import (
     build_concrete_keyboard,
     build_season_keyboard,
 )
+from app.utils.formatters import normalize_concrete_label
 from app.services.google_sheets import (
     save_to_google_sheets,
     update_margin_in_google_sheets,
@@ -84,15 +85,13 @@ def build_final_calculation_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(
-                    text="🏭 Изменить марку",
+                    text="🏭 Изм. марку",
                     callback_data=CHANGE_MARK_CALLBACK,
-                )
-            ],
-            [
+                ),
                 InlineKeyboardButton(
-                    text="📦 Изменить объём",
+                    text="📦 Изм. объём",
                     callback_data=CHANGE_VOLUME_CALLBACK,
-                )
+                ),
             ],
             [
                 InlineKeyboardButton(
@@ -115,15 +114,13 @@ def build_margin_result_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(
-                    text="◀️ Назад к расчёту",
+                    text="◀️ Назад",
                     callback_data=BACK_TO_CALCULATION_CALLBACK,
-                )
-            ],
-            [
+                ),
                 InlineKeyboardButton(
                     text="🔄 Новый расчёт",
                     callback_data=NEW_CALCULATION_CALLBACK,
-                )
+                ),
             ],
         ]
     )
@@ -134,15 +131,13 @@ def build_after_client_message_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="◀️ Назад к расчёту",
+                    text="◀️ Назад",
                     callback_data=BACK_TO_CALCULATION_CALLBACK,
-                )
-            ],
-            [
+                ),
                 InlineKeyboardButton(
                     text="🔄 Новый расчёт",
                     callback_data=NEW_CALCULATION_CALLBACK,
-                )
+                ),
             ],
         ]
     )
@@ -206,24 +201,22 @@ async def perform_recalculation(
     total_cost = concrete_total + delivery_total
     cost_per_m3 = round(total_cost / volume)
 
+    # Normalize full label for display (Cyrillic → Latin)
+    concrete_full_label = data.get("concrete_full_label", concrete_short_label)
+    display_label = normalize_concrete_label(concrete_full_label)
+
     text = (
-        f"✅ Расчёт готов\n\n"
-
-        f"🏭 Бетон\n"
-        f"Марка: {concrete_short_label}\n"
-        f"Сезон: {season_label}\n"
-        f"Объем: {volume:g} м³\n"
-        f"Расстояние: {distance_km} км\n\n"
-
-        f"💸 Скидки: бетон −{concrete_discount}%, доставка −{delivery_discount}%\n\n"
-
-        f"🚚 Доставка\n"
-        f"Машин: {truck_count}\n"
-        f"Разбивка: {truck_split_text}\n\n"
-
-        f"💰 Итого\n"
-        f"Общая стоимость: {format_total_money(total_cost)} грн\n"
-        f"Стоимость 1 м³: {format_unit_money(cost_per_m3)} грн"
+        f"<b>✅ Расчёт готов</b>\n"
+        f"———————————\n"
+        f"🏭 <b>{display_label}</b> · {season_label}\n"
+        f"📦 <b>{volume:g}</b> м³ · 📍 <b>{distance_km}</b> км\n"
+        f"💸 Скидки: бетон <b>−{concrete_discount}%</b>,"
+        f" доставка <b>−{delivery_discount}%</b>\n"
+        f"———————————\n"
+        f"🚚 Машин: <b>{truck_count}</b> ({truck_split_text})\n"
+        f"———————————\n"
+        f"💰 <b>{format_total_money(total_cost)} грн</b>\n"
+        f"Стоимость 1 м³: <b>{format_unit_money(cost_per_m3)} грн</b>"
     )
 
     await state.update_data(
@@ -241,6 +234,7 @@ async def perform_recalculation(
 
     await target.answer(
         text=text,
+        parse_mode="HTML",
         reply_markup=build_final_calculation_keyboard(),
     )
 
@@ -776,14 +770,13 @@ async def handle_client_price_input(message: Message, state: FSMContext) -> None
 
     text = (
         f"{last_calculation_text}\n\n"
-
-        f"👤 Для клиента\n"
-        f"Цена 1 м³ для клиента: {format_unit_money(client_price_per_m3)} грн\n"
-        f"Общая стоимость для клиента: {format_total_money(client_total)} грн\n\n"
-
-        f"💼 Маржа\n"
-        f"Маржа с 1 м³: {format_unit_money(margin_per_m3)} грн\n"
-        f"Маржа общая: {format_total_money(margin_total)} грн"
+        f"<b>👤 Клиенту</b>\n"
+        f"———————————\n"
+        f"Цена 1 м³: <b>{format_unit_money(client_price_per_m3)} грн</b>\n"
+        f"Итого: <b>{format_total_money(client_total)} грн</b>\n"
+        f"———————————\n"
+        f"💼 Маржа с 1 м³: <b>{format_unit_money(margin_per_m3)} грн</b>\n"
+        f"💼 Маржа общая: <b>{format_total_money(margin_total)} грн ✅</b>"
     )
 
     await state.update_data(
@@ -798,6 +791,7 @@ async def handle_client_price_input(message: Message, state: FSMContext) -> None
 
     await message.answer(
         text=text,
+        parse_mode="HTML",
         reply_markup=build_margin_result_keyboard(),
     )
 
@@ -851,6 +845,7 @@ async def handle_back_to_calculation(callback: CallbackQuery, state: FSMContext)
     if callback.message:
         await callback.message.answer(
             text=text,
+            parse_mode="HTML",
             reply_markup=build_final_calculation_keyboard(),
         )
 
