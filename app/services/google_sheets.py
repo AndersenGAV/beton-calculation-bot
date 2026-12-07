@@ -8,7 +8,10 @@ import gspread
 from oauth2client.service_account import ServiceAccountCredentials
 
 
-SPREADSHEET_NAME = "LOGI"
+SPREADSHEET_ID = os.getenv(
+    "GOOGLE_SPREADSHEET_ID",
+    "17Ks1ERQOHIVRdplgRxANzy8q0a1z_-NUkugpkpyVbYM",
+)
 WORKSHEET_NAME = "LOGI"
 
 
@@ -60,7 +63,7 @@ def get_worksheet():
 
     client = gspread.authorize(creds)
 
-    return client.open(SPREADSHEET_NAME).worksheet(WORKSHEET_NAME)
+    return client.open_by_key(SPREADSHEET_ID).worksheet(WORKSHEET_NAME)
 
 
 def save_to_google_sheets(data: dict):
